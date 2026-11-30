@@ -4,9 +4,10 @@ A web page for controlling one Roborock vacuum. It shows battery, state, session
 
 The backend is a small FastAPI app that runs the `roborock` command from [python-roborock](https://github.com/Python-roborock/python-roborock). The frontend is one HTML file with no build step.
 
-![Dashboard showing made-up vacuum data and a fake floor map](docs/dashboard.png)
+![Dashboard in light mode, showing made-up vacuum data and a fake floor map](docs/dashboard.png)
+![The same page in dark mode](docs/dashboard-dark.png)
 
-The map and readings in this screenshot are fake. The map image is [docs/demo-map.png](docs/demo-map.png); the app doesn't load it or have a demo mode.
+The map and readings in these screenshots are fake. The map image is [docs/demo-map.png](docs/demo-map.png); the app doesn't load it or have a demo mode.
 
 ## Setup
 
@@ -54,6 +55,10 @@ The page footer always says "30s map cache", even if you change that setting.
 The buttons zoom from 50% to 400%, and the last one fits the map to the view. Drag to pan, pinch to zoom, or use Ctrl/Cmd + wheel. With the map focused, `+`, `-`, and the arrow keys work, and `0` or Home resets the view.
 
 **Silver view** is a CSS filter. Click it to switch to the original colors.
+
+## Dark mode
+
+The moon/sun button in the top bar switches between light and dark. The first time you open the page it follows your system setting. After you use the button, your choice is saved in that browser's local storage and the system setting is ignored. Clearing the site's data resets it. Silver view has a dark variant; Original colors looks the same in both themes.
 
 ## Security
 
