@@ -379,20 +379,25 @@
   async function sendAuthCode(event) {
     event.preventDefault();
     if (authBusy) return;
-    const email = customEmail || !authStatus?.has_email ? el('auth-email').value.trim() : null;
+    // Resend goes to the address the server holds for the pending sign-in.
+    const resend = event.currentTarget === el('auth-resend');
+    const email = !resend && (customEmail || !authStatus?.has_email) ? el('auth-email').value.trim() : null;
     if (email !== null && !el('auth-email').reportValidity()) return;
     authBusy = true;
     authRevision++;
     renderAuth();
     authFeedback('Sending your sign-in code…');
     try {
-      const data = await authPost('/api/auth/request-code', {email});
+      const data = await authPost('/api/auth/request-code', {email, challenge_id: resend ? authChallenge : null});
       saveChallenge(data.challenge_id);
       authStatus = data;
       authResendAt = Date.now() + (data.resend_in || 0) * 1000;
       el('auth-code').value = '';
       authFeedback(`Code sent to ${data.email_hint || 'your email'}. Enter it below to sign in.`);
-    } catch (err) { authFeedback(err.message, true); }
+    } catch (err) {
+      if ([409, 410].includes(err.status)) saveChallenge('');
+      authFeedback(err.message, true);
+    }
     finally { authBusy = false; renderAuth(); refreshAuth(); if (!el('auth-code-form').hidden) el('auth-code').focus(); }
   }
   el('auth-email-form').addEventListener('submit', sendAuthCode);
@@ -412,7 +417,7 @@
       authFeedback('You’re signed in. Refreshing your dashboard…');
       verified = true;
     } catch (err) {
-      if ([409, 410, 429].includes(err.status)) saveChallenge('');
+      if ([409, 410].includes(err.status)) saveChallenge('');
       authFeedback(err.message, true);
     } finally { authBusy = false; renderAuth(); }
     if (verified) { refresh(); refreshMap(); }

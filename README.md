@@ -29,7 +29,7 @@ If you already use the `roborock` CLI, the dashboard uses the same login from `~
 roborock login --reauth --email YOUR_EMAIL
 ```
 
-**Connect device** works without configuration when the account has one device. The selection is lost when the server restarts. To set it permanently, or to choose between several devices, find the ID and export it before starting the server:
+**Connect device** works without configuration when the account has one device. The selection is forgotten when the server restarts, and when you sign in with a different account. If the account has more than one device, you'll get an error asking you to set `ROBOROCK_DEVICE_ID`. To set it permanently, or to choose between several devices, find the ID and export it before starting the server:
 
 ```bash
 roborock list-devices
@@ -67,7 +67,7 @@ Behind an HTTPS proxy, Uvicorn has to trust the proxy's forwarded headers or sig
 uvicorn app:app --host YOUR_LISTEN_IP --port 8000 --proxy-headers --forwarded-allow-ips PROXY_IP
 ```
 
-Roborock credentials stay on the server. `~/.roborock` contains your session, so don't commit or share it.
+Roborock credentials stay on the server. `~/.roborock` contains your session, so don't commit or share it. If a CLI call times out while it is rewriting that file, the dashboard restores the copy it took before the call.
 
 ## Limitations
 
@@ -77,11 +77,11 @@ Each request starts the CLI, and calls run one at a time. A command can take sev
 
 The vacuum name shown on the page is hardcoded as "Roborock QV 35A". State names come from a short built-in table and may not match every model; unknown codes appear as `State N`.
 
-The last map is saved as `roborock-dashboard-floorplan.png` in the system temp directory. It isn't tied to a device or account, so a map from a previous device can appear until a new one downloads.
+The latest map is kept in a private temporary folder that is created at startup and deleted on exit, so the first page load after a restart waits for a download. Signing in with a different account discards it.
 
 ## Troubleshooting
 
-**Not authorized / MQTT 135:** Roborock's cloud rejected the connection, either because of throttling or because the login needs renewing. The app waits five minutes before downloading the map again. Signing in through the dashboard clears that wait; signing in from a terminal doesn't.
+**Not authorized / MQTT 135:** Roborock's cloud rejected the connection, either because of throttling or because the login needs renewing. The app waits five minutes before downloading the map again. Signing in through the dashboard clears that wait; signing in from a terminal doesn't. Because this error can't be told apart from throttling, the account status in the top right doesn't change to "Not logged in"; the message under the map shows it instead.
 
 **Old map:** failed downloads keep the previous image and retry after 60 to 300 seconds. The line under the map shows the error.
 

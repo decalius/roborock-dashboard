@@ -123,7 +123,7 @@ class LoginTests(unittest.IsolatedAsyncioTestCase):
                 await self.manager.verify_code(CodeVerification(challenge_id=response['challenge_id'], code='000000'))
         with self.assertRaises(HTTPException) as raised:
             await self.manager.verify_code(CodeVerification(challenge_id=response['challenge_id'], code='000000'))
-        self.assertEqual(raised.exception.status_code, 429)
+        self.assertEqual(raised.exception.status_code, 410)
         self.assertEqual(self.client.code_login.await_count, authentication.MAX_CODE_ATTEMPTS)
         self.assertIsNone(self.manager.pending)
 
@@ -199,29 +199,163 @@ class LoginTests(unittest.IsolatedAsyncioTestCase):
                 cli.assert_awaited_once_with('command', '--device_id', 'test-device', '--cmd', command)
 
     async def quick_connect(self, device_id, devices):
-        cli = AsyncMock(return_value=json.dumps(devices))
-        with patch.object(dashboard, 'DEVICE_ID', device_id), patch.object(dashboard, 'run_cli', cli), patch.object(dashboard, 'cli_lock', asyncio.Lock()), patch.object(dashboard, 'map_next_refresh', time.time() + 300), patch.object(dashboard, 'map_last_error', 'Not authorized'), patch.object(dashboard, 'map_failures', 3):
+        """devices is a list of (name, device_id) pairs as the account reports them."""
+        listed = SimpleNamespace(get_all_devices=lambda: [SimpleNamespace(name=n, duid=d) for n, d in devices])
+        account = SimpleNamespace(email='test@example.com', cache_data=SimpleNamespace(home_data=listed))
+        stub = SimpleNamespace(cached_account=lambda: (None, account))
+        cli = AsyncMock(return_value='{}')
+        with patch.object(dashboard, 'DEVICE_ID', device_id), patch.object(dashboard, 'auth', stub), patch.object(dashboard, 'run_cli', cli), patch.object(dashboard, 'cli_lock', asyncio.Lock()), patch.object(dashboard, 'map_next_refresh', time.time() + 300), patch.object(dashboard, 'map_last_error', 'Not authorized'), patch.object(dashboard, 'map_failures', 3):
             status, result = await self.asgi_request('/api/connect', {})
             state = (dashboard.DEVICE_ID, dashboard.map_next_refresh, dashboard.map_last_error, dashboard.map_failures)
         return status, result, state, cli
 
     async def test_quick_connect_finds_device_and_clears_map_retry(self):
-        status, result, state, cli = await self.quick_connect('', {'Vacuum': 'only-device'})
+        status, result, state, cli = await self.quick_connect('', [('Vacuum', 'only-device')])
         self.assertEqual((status, result), (200, {'success': True}))
         self.assertEqual(state, ('only-device', 0.0, None, 0))
         cli.assert_awaited_once_with('list-devices')
 
     async def test_quick_connect_keeps_configured_device(self):
-        status, _, state, cli = await self.quick_connect('configured', {'Vacuum': 'other'})
+        status, _, state, cli = await self.quick_connect('configured', [('Vacuum', 'other')])
         self.assertEqual(status, 200)
         self.assertEqual(state, ('configured', 0.0, None, 0))
         cli.assert_not_awaited()
 
     async def test_quick_connect_does_not_guess_between_devices(self):
-        for devices, expected in (({}, 404), ({'A': 'a', 'B': 'b'}, 409)):
-            status, _, state, _ = await self.quick_connect('', devices)
-            self.assertEqual(status, expected)
-            self.assertEqual(state[0], '')
+        cases = ([], 404), ([('A', 'a'), ('B', 'b')], 409), ([('Roborock QV 35A', 'first'), ('Roborock QV 35A', 'second')], 409)
+        for devices, expected in cases:
+            with self.subTest(devices=devices):
+                status, _, state, _ = await self.quick_connect('', devices)
+                self.assertEqual(status, expected)
+                self.assertEqual(state[0], '')
+
+    async def sign_in_as(self, email, device_id='old-device', from_env=False):
+        response = await self.manager.request_code(CodeRequest(email=email))
+        map_path = Path(self.directory.name) / 'floorplan.png'
+        map_path.write_bytes(b'old map')
+        with patch.object(dashboard, 'auth', self.manager), patch.object(dashboard, 'DEVICE_ID', device_id), patch.object(dashboard, 'DEVICE_FROM_ENV', from_env), patch.object(dashboard, 'MAP_PATH', map_path), patch.object(dashboard, 'cli_lock', asyncio.Lock()):
+            await dashboard.verify_auth_code(CodeVerification(challenge_id=response['challenge_id'], code='123456'))
+            return dashboard.DEVICE_ID, map_path.exists()
+
+    async def test_signing_in_as_another_account_forgets_the_selected_device(self):
+        self.assertEqual(await self.sign_in_as('new@example.com'), ('', False))
+
+    async def test_signing_in_again_to_the_same_account_keeps_the_device(self):
+        self.assertEqual(await self.sign_in_as('TEST@example.com'), ('old-device', True))
+
+    async def test_environment_device_survives_an_account_change(self):
+        self.assertEqual(await self.sign_in_as('new@example.com', from_env=True), ('old-device', True))
+
+    def test_map_is_stored_in_a_private_directory(self):
+        self.assertEqual(dashboard.MAP_PATH.parent, dashboard.MAP_DIR)
+        self.assertEqual(dashboard.MAP_DIR.stat().st_mode & 0o777, 0o700)
+
+    async def run_hanging_cli(self, rewrite):
+        """A CLI call that times out after `rewrite` changed the login file."""
+        path = self.cache_path
+
+        class Hanging:
+            returncode = None
+            calls = 0
+
+            async def communicate(self):
+                self.calls += 1
+                if self.calls == 1:
+                    rewrite(path)
+                    await asyncio.sleep(10)
+                return b'', b''
+
+            def kill(self):
+                pass
+
+        with patch.object(dashboard, 'DEVICE_ID', 'test-device'), patch.object(dashboard, 'CLI_TIMEOUT', .05), patch.object(dashboard.asyncio, 'create_subprocess_exec', AsyncMock(return_value=Hanging())):
+            with self.assertRaises(HTTPException) as raised:
+                await dashboard.run_cli('status')
+        self.assertEqual(raised.exception.status_code, 504)
+
+    async def test_login_is_restored_when_the_cli_is_killed_mid_write(self):
+        before = self.cache_path.read_bytes()
+        await self.run_hanging_cli(lambda path: path.write_text(''))
+        self.assertEqual(self.cache_path.read_bytes(), before)
+        self.assertEqual(authentication.RoborockContext().connection_cache().email, 'test@example.com')
+        self.assertEqual(list(self.cache_path.parent.glob('.roborock-restore-*')), [])
+        await self.run_hanging_cli(lambda path: path.write_text('{"userData": '))
+        self.assertEqual(self.cache_path.read_bytes(), before)
+
+    async def test_a_valid_login_written_by_the_cli_is_not_overwritten(self):
+        updated = json.dumps({**json.loads(self.cache_path.read_text()), 'email': 'changed@example.com'})
+        await self.run_hanging_cli(lambda path: path.write_text(updated))
+        self.assertEqual(self.cache_path.read_text(), updated)
+
+    async def test_resend_uses_the_pending_sign_in_address(self):
+        first = await self.manager.request_code(CodeRequest(email='other@example.com'))
+        self.manager.resend_at = 0
+        second = await self.manager.request_code(CodeRequest(challenge_id=first['challenge_id']))
+        self.assertEqual([call.args for call in self.client_factory.call_args_list], [('other@example.com',), ('other@example.com',)])
+        self.assertNotEqual(first['challenge_id'], second['challenge_id'])
+        self.manager.resend_at = 0
+        with self.assertRaises(HTTPException) as raised:
+            await self.manager.request_code(CodeRequest(challenge_id='x' * 32))
+        self.assertEqual(raised.exception.status_code, 409)
+        self.manager.pending.expires_at = time.time() - 1
+        with self.assertRaises(HTTPException) as raised:
+            await self.manager.request_code(CodeRequest(challenge_id=second['challenge_id']))
+        self.assertEqual(raised.exception.status_code, 410)
+        self.assertEqual(self.client_factory.call_count, 2)
+
+    async def test_unsent_code_does_not_start_the_resend_cooldown(self):
+        self.client.request_code.side_effect = RoborockNoResponseFromBaseURL('no such account')
+        with self.assertRaises(HTTPException) as raised:
+            await self.manager.request_code(CodeRequest(email='typo@example.com'))
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertEqual(self.manager.status()['resend_in'], 0)
+        self.client.request_code.side_effect = None
+        response = await self.manager.request_code(CodeRequest(email='fixed@example.com'))
+        self.assertGreaterEqual(response['resend_in'], 59)
+
+    async def test_ambiguous_request_failures_keep_the_cooldown(self):
+        self.client.request_code.side_effect = RuntimeError('connection reset')
+        with self.assertRaises(HTTPException) as raised:
+            await self.request_code()
+        self.assertEqual(raised.exception.status_code, 502)
+        self.assertGreaterEqual(self.manager.status()['resend_in'], 59)
+
+    async def test_only_wrong_codes_use_up_attempts(self):
+        response = await self.request_code()
+        challenge = response['challenge_id']
+        self.client.code_login.side_effect = RuntimeError('network down')
+        for _ in range(authentication.MAX_CODE_ATTEMPTS + 2):
+            with self.assertRaises(HTTPException) as raised:
+                await self.manager.verify_code(CodeVerification(challenge_id=challenge, code='123456'))
+            self.assertEqual(raised.exception.status_code, 502)
+        self.assertEqual(self.manager.pending.attempts, 0)
+        self.client.code_login.side_effect = None
+        result = await self.manager.verify_code(CodeVerification(challenge_id=challenge, code='123456'))
+        self.assertEqual(result['state'], 'signed_in')
+
+    async def test_provider_rate_limit_keeps_the_pending_sign_in(self):
+        response = await self.request_code()
+        self.client.code_login.side_effect = type('RoborockRateLimit', (Exception,), {})('slow down')
+        with self.assertRaises(HTTPException) as raised:
+            await self.manager.verify_code(CodeVerification(challenge_id=response['challenge_id'], code='123456'))
+        self.assertEqual(raised.exception.status_code, 429)
+        self.assertIsNotNone(self.manager.pending)
+        self.assertEqual(self.manager.pending.attempts, 0)
+
+    async def test_login_state_survives_a_read_that_lands_mid_rewrite(self):
+        self.manager.mark_verified()
+        self.assertEqual(self.manager.status()['state'], 'signed_in')
+        reload, reads = authentication.RoborockContext.reload, []
+
+        def flaky(context):
+            reads.append(1)
+            if len(reads) == 1:
+                raise json.JSONDecodeError('truncated', '', 0)
+            reload(context)
+
+        with patch.object(authentication.RoborockContext, 'reload', flaky), patch.object(authentication.time, 'sleep'):
+            status = self.manager.status()
+        self.assertEqual((status['state'], status['has_email'], len(reads)), ('signed_in', True, 2))
 
 
 if __name__ == '__main__':

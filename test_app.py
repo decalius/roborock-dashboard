@@ -58,6 +58,23 @@ class MapRefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('MQTT 135', raised.exception.detail)
         self.assertEqual(raised.exception.headers['Retry-After'], '300')
 
+    async def failed_command(self, stderr):
+        process = SimpleNamespace(returncode=0, communicate=AsyncMock(return_value=(b'', stderr)))
+        with patch.object(dashboard.asyncio, 'create_subprocess_exec', AsyncMock(return_value=process)), patch.object(dashboard, 'auth') as manager:
+            with self.assertRaises(HTTPException) as raised:
+                await dashboard.run_cli('status')
+        return raised.exception, manager
+
+    async def test_cloud_rejection_does_not_mark_the_account_logged_out(self):
+        error, manager = await self.failed_command(b'Error: Authorization error starting MQTT session: [code:135] Not authorized\n')
+        self.assertEqual(error.status_code, 503)
+        manager.mark_required.assert_not_called()
+
+    async def test_missing_login_marks_the_account_logged_out(self):
+        error, manager = await self.failed_command(b'Error: You must login first\n')
+        self.assertEqual(error.status_code, 401)
+        manager.mark_required.assert_called_once()
+
     async def test_zero_exit_generic_errors_and_no_content_are_detected(self):
         for stdout, stderr in [(b'Error: map download failed', b''), (b'', b'ERROR: Uncaught exception in command'), (b'No map image content available.', b'')]:
             with self.subTest(stdout=stdout, stderr=stderr):
