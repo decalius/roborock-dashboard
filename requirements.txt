@@ -1,0 +1,3 @@
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+python-roborock[cli]==7.13.0

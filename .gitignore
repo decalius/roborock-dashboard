@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.backup
+*.zip
+*.tar
+.idea/
+.vscode/
+
+# Private: credentials and home floor plans
+.env*
+.roborock*
+/maps/
+*floorplan*.png
