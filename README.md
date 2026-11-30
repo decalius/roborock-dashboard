@@ -75,7 +75,7 @@ Run one server process. Device selection, pending sign-ins, locks, and retry tim
 
 Each request starts the CLI, and calls run one at a time. A command can take several seconds, or longer if a map download is ahead of it.
 
-The vacuum name shown on the page is hardcoded as "Roborock QV 35A". State names come from a short built-in table and may not match every model; unknown codes appear as `State N`.
+The vacuum and home names on the page come from the device list cached in `~/.roborock`, which this app never refreshes, so a rename made in the Roborock app may not show up. Before a device is selected the page shows generic names. State names come from a short built-in table and may not match every model; unknown codes appear as `State N`.
 
 The latest map is kept in a private temporary folder that is created at startup and deleted on exit, so the first page load after a restart waits for a download. Signing in with a different account discards it.
 

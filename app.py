@@ -163,6 +163,17 @@ async def discover_device():
     return next(iter(device_ids))
 
 
+@app.get('/api/device')
+async def device_info():
+    """Names for the selected device, from the cached account data (no CLI call)."""
+    _, account = auth.cached_account()
+    home = account.cache_data.home_data if account and account.cache_data else None
+    device = None
+    if home and DEVICE_ID:
+        device = next((d for d in home.get_all_devices() if d.duid == DEVICE_ID), None)
+    return {'name': (device.name if device else None) or None, 'home': (home.name if device else None) or None}
+
+
 @app.post('/api/connect', dependencies=[Depends(require_dashboard_request)])
 async def connect_device():
     global DEVICE_ID, map_next_refresh, map_last_error, map_failures

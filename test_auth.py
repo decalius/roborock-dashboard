@@ -229,6 +229,25 @@ class LoginTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(status, expected)
                 self.assertEqual(state[0], '')
 
+    async def device_info(self, device_id, devices, home='Flat', account=True):
+        listed = SimpleNamespace(name=home, get_all_devices=lambda: [SimpleNamespace(name=n, duid=d) for n, d in devices])
+        found = SimpleNamespace(email='test@example.com', cache_data=SimpleNamespace(home_data=listed)) if account else None
+        stub = SimpleNamespace(cached_account=lambda: (None, found))
+        with patch.object(dashboard, 'DEVICE_ID', device_id), patch.object(dashboard, 'auth', stub):
+            return await dashboard.device_info()
+
+    async def test_device_names_come_from_the_selected_device(self):
+        devices = [('Kitchen Bot', 'a'), ('Hall Bot', 'b')]
+        self.assertEqual(await self.device_info('b', devices), {'name': 'Hall Bot', 'home': 'Flat'})
+        self.assertEqual(await self.device_info('a', devices), {'name': 'Kitchen Bot', 'home': 'Flat'})
+
+    async def test_device_names_are_empty_without_a_matching_device(self):
+        nothing = {'name': None, 'home': None}
+        self.assertEqual(await self.device_info('', [('Bot', 'a')]), nothing)
+        self.assertEqual(await self.device_info('missing', [('Bot', 'a')]), nothing)
+        self.assertEqual(await self.device_info('a', [], account=False), nothing)
+        self.assertEqual(await self.device_info('a', [('', 'a')], home=''), nothing)
+
     async def sign_in_as(self, email, device_id='old-device', from_env=False):
         response = await self.manager.request_code(CodeRequest(email=email))
         map_path = Path(self.directory.name) / 'floorplan.png'

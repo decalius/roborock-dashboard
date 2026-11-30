@@ -224,7 +224,7 @@
 <main class="shell">
   <div class="page-heading">
     <div><div class="eyebrow">Connected home / Vacuum control</div><h1>Home overview<span style="color:#a6afb1">.</span></h1><p class="subtitle">Your vacuum, your space, and every clean at a glance.</p></div>
-    <div class="heading-detail"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg> My home <span style="color:#b8c0c1">/</span> QV 35A</div>
+    <div class="heading-detail"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg> <span id="home-name">Home</span> <span style="color:#b8c0c1">/</span> <span id="device-crumb">Vacuum</span></div>
   </div>
 
   <section class="stats" aria-label="Live telemetry">
@@ -262,7 +262,7 @@
       <section class="device-card glass" aria-labelledby="device-heading">
         <div class="device-title"><span class="eyebrow">Your connected vacuum</span><svg class="icon" aria-hidden="true"><use href="#i-signal"/></svg></div>
         <div class="device-art" aria-hidden="true"><div class="robot"><div class="lidar"></div><span class="robot-wordmark">roborock</span><span class="robot-light"></span></div></div>
-        <h2 class="device-name" id="device-heading">Roborock QV 35A</h2><p class="device-description">A fresh start, every day.</p>
+        <h2 class="device-name" id="device-heading">Your vacuum</h2><p class="device-description">A fresh start, every day.</p>
         <div class="device-detail"><span class="detail-label"><svg class="icon" aria-hidden="true"><use href="#i-map"/></svg> Map available</span><span class="detail-value" id="map">—</span></div>
         <div class="device-detail"><span class="detail-label"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg> Error code</span><span class="detail-value" id="error">—</span></div>
       </section>
@@ -420,7 +420,7 @@
       if ([409, 410].includes(err.status)) saveChallenge('');
       authFeedback(err.message, true);
     } finally { authBusy = false; renderAuth(); }
-    if (verified) { refresh(); refreshMap(); }
+    if (verified) { refresh(); refreshDevice(); refreshMap(); }
   });
   refreshAuth(); setInterval(refreshAuth, 15000);
   setInterval(() => { if (!el('auth-panel').hidden) renderAuth(); }, 1000);
@@ -433,6 +433,7 @@
       const data = await response.json();
       if (!response.ok) throw Error(data.detail || 'Could not connect the device.');
       await refresh();
+      refreshDevice();
       refreshMap();
       button.textContent = 'Device connected';
     } catch (err) {
@@ -444,6 +445,17 @@
   function formatTime(raw) { const s = Number(raw); if (raw == null || !Number.isFinite(s)) return '—'; return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`; }
   function formatArea(raw) { const n = Number(raw); return raw != null && Number.isFinite(n) ? `${(n / 1000000).toFixed(1)} m²` : '—'; }
   function stateName(s) { return ({1:'Starting',2:'Sleeping',3:'Idle',5:'Cleaning',6:'Returning',8:'Charging',10:'Paused',11:'Spot cleaning',12:'Error',17:'Zoned cleaning'})[s] || `State ${s ?? 'unknown'}`; }
+  async function refreshDevice() {
+    try {
+      const r = await apiFetch('/api/device');
+      if (!r.ok) return;
+      const d = await r.json();
+      // textContent only: these names are typed by the account owner.
+      el('device-heading').textContent = d.name || 'Your vacuum';
+      el('device-crumb').textContent = d.name || 'Vacuum';
+      el('home-name').textContent = d.home || 'Home';
+    } catch {}
+  }
   async function refresh() {
     if (busy || statusLoading) return;
     statusLoading = true;
@@ -623,6 +635,7 @@
   }
   renderMapView();
   refresh(); setInterval(refresh, 15000);
+  refreshDevice(); setInterval(refreshDevice, 15000);
   refreshMap(); setInterval(refreshMap, 10000);
 </script>
 </body>
